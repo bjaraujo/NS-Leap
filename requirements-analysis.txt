@@ -1,0 +1,5 @@
+# NS-Leap itself needs only the Python standard library.
+# These are optional, for the analysis and figures:
+ortools>=9.10       # analysis/trails.py and tests/test_trails.py
+matplotlib>=3.5     # paper/make_figures.py, paper/plot_figures.py
+cryptography>=41    # bench/check_ksgen.py (extra ChaCha20 cross-check)

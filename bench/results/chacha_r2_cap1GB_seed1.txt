@@ -1,0 +1,35 @@
+RNG_test.exe using PractRand version 0.96
+RNG = RNG_stdin32, seed = unknown
+test set = core, folding = standard (32 bit)
+
+rng=RNG_stdin32, seed=unknown
+length= 1 kilobyte (2^10 bytes), time= 0.0 seconds
+  Test Name                         Raw       Processed     Evaluation       
+  DC6-9x1Bytes-1                    R= +13.9  p =  2.8e-4   suspicious       
+  ...and 5 test result(s) without anomalies
+
+rng=RNG_stdin32, seed=unknown
+length= 2 kilobytes (2^11 bytes), time= 0.1 seconds
+  Test Name                         Raw       Processed     Evaluation       
+  DC6-9x1Bytes-1                    R= +22.2  p =  3.7e-8    VERY SUSPICIOUS 
+  FPF/16:(0,14-11)                  R= +10.9  p =  1.3e-5   unusual          
+  FPF/16:all                        R= +16.8  p~=   1e-4    mildly suspicious
+  FPF/16:cross                      R= +13.8  p~=  9.5e-9    VERY SUSPICIOUS 
+  ...and 4 test result(s) without anomalies
+
+rng=RNG_stdin32, seed=unknown
+length= 4 kilobytes (2^12 bytes), time= 0.2 seconds
+  Test Name                         Raw       Processed     Evaluation       
+  DC6-9x1Bytes-1                    R= +22.7  p =  1.0e-8    VERY SUSPICIOUS 
+  Gap-16:A                          R= +37.6  p =  8.8e-34    FAIL !!!       
+  Gap-16:B                          R= +40.3  p =  8.4e-35    FAIL !!!       
+  Gap-16:C                          R=  +7.7  p~=1-2.4e-3   unusual          
+  FPF/16:(0,14-10)                  R= +12.9  p =  1.9e-7   mildly suspicious
+  FPF/16:(2,14-11)                  R= +27.6  p =  7.2e-13   VERY SUSPICIOUS 
+  FPF/16:all                        R= +34.1  p~=   2e-13     FAIL           
+  FPF/16:cross                      R= +15.7  p~=  2.7e-10   VERY SUSPICIOUS 
+  [Low8/32]DC6-9x1Bytes-1           R= +13.0  p =  4.4e-4   mildly suspicious
+  [Low8/32]FPF/16:(0,14-11)         R= +27.1  p =  2.0e-12   VERY SUSPICIOUS 
+  [Low8/32]FPF/16:all               R= +40.2  p~=   4e-17     FAIL !         
+  ...and 8 test result(s) without anomalies
+

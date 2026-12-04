@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leapfrog-512</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday science explainer, calm and exact; honest about a prototype
+   IDEA a dye drop in a sealed flow: flip one bit and watch it spread cell by cell, then try to tell the result from noise
+   PICTURE the 512-bit state as 8 loop cells of pressure and velocity strips, changed bits lit in carmine; a curve of how many changed; a heatmap of the attack
+   COLOUR white, ink, carmine for changed bits and broken rounds, prussian for velocity labels and the ideal line
+   TYPE Literata
+   LAYOUT title and controls, then the state grid beside the spread curve, then the attack section, then notes */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1217);--ink:light-dark(#10131a,#e6e9ef);--mute:light-dark(#5b6170,#9aa1b0);--rule:light-dark(#dfe2e8,#2a303b);--cell:light-dark(#eceef2,#1f2530);--red:light-dark(#c1121f,#ff5c66);--blue:light-dark(#0b4f8a,#5fa8ee)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Literata,Georgia,serif;overflow-x:clip}
+.band{padding:clamp(22px,3.5vw,44px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4.2vw,46px);line-height:1.05;letter-spacing:-.02em;font-weight:600;margin:0 0 8px}
+h2{font-size:20px;margin:0 0 6px;font-weight:600}
+p{margin:0 0 10px;max-width:70ch}
+.lede{color:var(--mute)}
+.warn{font-size:14px;border-left:3px solid var(--red);padding:2px 0 2px 10px;margin:12px 0}
+.ctl{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;padding:14px 0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);margin-top:14px}
+.grp{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lab{font-size:14px;color:var(--mute)}
+.seg{display:inline-flex;border:1px solid var(--rule);border-radius:8px;overflow:hidden}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 14px;background:var(--bg);color:var(--ink);border:1px solid var(--rule);border-radius:8px;cursor:pointer;white-space:nowrap}
+.seg button{border:0;border-radius:0;border-right:1px solid var(--rule)}
+.seg button:last-child{border-right:0}
+button[aria-pressed=true],button.pri{background:var(--ink);color:var(--bg)}
+button:hover:not([aria-pressed=true]):not(.pri){background:var(--cell)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+input[type=range]{width:min(360px,80vw);height:44px;accent-color:var(--red)}
+.val{font-variant-numeric:tabular-nums;font-weight:600}
+.main{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:clamp(16px,3vw,40px);margin-top:20px}
+.grid{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);gap:4px 10px;align-items:center}
+.grid .h{font-size:13px;color:var(--mute)}
+.strip{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:1px;cursor:pointer}
+.strip i{aspect-ratio:1/1.6;background:var(--cell);border-radius:1px}
+.strip i.on{background:var(--red)}
+.strip i.src{outline:2px solid var(--ink);outline-offset:-1px}
+.big{font-size:clamp(24px,3vw,32px);font-weight:600;line-height:1.1}
+.cap{font-size:13px;color:var(--mute);margin-top:6px}
+svg text{font-family:Literata,Georgia,serif;font-size:12px;fill:var(--mute)}
+#curve{width:100%;height:220px;display:block}
+#heat{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:1px;margin-top:10px;max-width:640px}
+#heat i{aspect-ratio:1;border-radius:1px}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(16px,3vw,36px);border-top:1px solid var(--rule);padding-top:22px}
+.small{font-size:13px;color:var(--mute)}
+#callout{font-weight:600;min-height:1.5em}
+#callout.bad{color:var(--red)}
+@media(max-width:820px){.main,.cols{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<main>
+<section class="band"><div class="wrap">
+  <h1>Leapfrog-512: a reversible kick–drift–kick permutation</h1>
+  <p class="lede">Each step changes one half of the state using only the other half, so every step can be undone exactly and every input goes to exactly one output. A cipher needs that kind of one-to-one map. Around a loop of 8 cells, Leapfrog-512 updates velocity from pressure, then pressure from velocity, then velocity again: the shape of the velocity-Verlet integrator physicists use, though not a physical simulation. Flip one bit and watch it spread.</p>
+  <p class="warn">Research prototype. Only its author has attacked it. Don't use it for real data.</p>
+  <div class="ctl">
+    <div class="grp"><span class="lab" id="l0">Version</span><div class="seg" role="group" aria-labelledby="l0"><button type="button" data-k="ver" data-v="3" aria-pressed="true">3 (current)</button><button type="button" data-k="ver" data-v="2" aria-pressed="false">2</button><button type="button" data-k="ver" data-v="1" aria-pressed="false">1 (broken)</button></div></div>
+    <div class="grp"><span class="lab" id="l1">Mixing</span><div class="seg" role="group" aria-labelledby="l1"><button type="button" data-k="mix" data-v="add" aria-pressed="true">Addition (real)</button><button type="button" data-k="mix" data-v="xor" aria-pressed="false">XOR only (linear)</button></div></div>
+    <div class="grp"><span class="lab" id="l2">Rotations</span><div class="seg" role="group" aria-labelledby="l2"><button type="button" data-k="rot" data-v="cell" aria-pressed="true">Different per cell</button><button type="button" data-k="rot" data-v="uni" aria-pressed="false">Same in every cell</button></div></div>
+    <div class="grp"><button type="button" id="newx">New random input</button><button type="button" id="gal">Galilean flip: top bit of every V</button></div>
+  </div>
+  <div class="ctl" style="border-top:0">
+    <div class="grp"><label class="lab" for="stage">Time</label><input type="range" id="stage" min="0" max="120" value="0"><span class="val" id="stv"></span></div>
+    <div class="grp"><button type="button" id="prev">◀ Step</button><button type="button" id="next">Step ▶</button><button type="button" class="pri" id="play">Play</button></div>
+  </div>
+  <div class="main">
+    <div>
+      <h2>Which bits changed</h2>
+      <p class="small">Each row is one cell of the loop: a 32-bit pressure word and a 32-bit velocity word. Red bits differ between the input and the same input with one bit flipped. At time 0, click any bit to flip it.</p>
+      <div class="grid" id="grid"></div>
+    </div>
+    <div>
+      <div class="big" id="count"></div>
+      <p id="callout" aria-live="polite"></p>
+      <svg id="curve" role="img" aria-label="Changed bits over time"></svg>
+      <p class="cap">Changed bits after each step. A good mix sits at 256, half of 512 (blue line). The dot marks the current time.</p>
+      <p class="small" id="selfcheck"></p>
+    </div>
+  </div>
+</div></section>
+<section class="band" style="padding-top:0"><div class="wrap">
+  <div style="border-top:1px solid var(--rule);padding-top:22px">
+    <h2>Attack it: can you tell it from random?</h2>
+    <p>Spreading isn't enough: in version 1, four rounds already change about half the bits and are still broken. The attack does two things. It tries 32 single input bits, flipping each in 256 random inputs and recording how often each output bit flips (the heatmap shows the worst). It also tries the Galilean flip: the top bit of all 8 velocity words at once. A random permutation gives about 50% everywhere. A bit that always flips, or never does, gives the cipher away.</p>
+    <div class="grp"><label class="lab" for="ar">Rounds</label><input type="range" id="ar" min="1" max="16" value="4" style="width:min(260px,60vw)"><span class="val" id="arv"></span><button type="button" class="pri" id="attack">Run the attack</button></div>
+    <p id="verdict" class="big" style="margin-top:10px;font-size:22px" aria-live="polite"></p>
+    <div id="heat" role="img" aria-label="Flip probability per output bit"></div>
+    <p class="cap">One square per output bit (16 words × 32 bits). Dark red: always flips. Dark blue: never flips. Pale: close to 50%, as random.</p>
+  </div>
+</div></section>
+<section class="band" style="padding-top:0"><div class="wrap cols" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+  <div><h2>Leapfrog is Feistel</h2><p>Kick changes only velocities, using pressures. Drift changes only pressures, using velocities. Each half-step is undone by subtracting the same amount, so the whole flow runs backwards exactly. Physicists use this for bit-reversible simulations. Cryptographers call it a Feistel network.</p></div>
+  <div><h2>The nonlinear term matters</h2><p>Additions with carries play the part of Navier–Stokes' nonlinear term. Switch to XOR only and the map becomes linear: three known blocks give up the key by Gaussian elimination, the same lesson the encrypted heat equation taught.</p></div>
+  <div><h2>Version 3: kick, drift, kick</h2><p>The kick–drift–kick pattern, borrowed from the velocity-Verlet integrator, updates velocity twice per round, before and after the drift, with one more AND coupling in each half-step. After 2 rounds, version 2 still had 22,879 input-to-output bit pairs that were completely predictable; version 3 has none. Its weakest point is a 2-round bias of about 15 points, visible with a few thousand samples and gone by round 3.</p></div>
+  <div><h2>Version 1 had a symmetry</h2><p>Its drift only saw V[i−1] + V[i]. Adding 2³¹ to every velocity adds 2³² = 0 to each sum, so a uniform velocity shift left the pressures untouched at any number of rounds, like Galilean invariance in a real fluid. That let a forger change associated data without breaking the tag. Version 2 couples each cell to distant cells and adds AND terms, and the shift now spreads.</p></div>
+  <div><h2>The uniform loop had a period</h2><p>Choose version 1, XOR only, with the same rotations in every cell, then go to round 16: the change shrinks back to the one bit you flipped. When every cell is treated alike, the map lives in a ring where it repeats after 16 rounds, the flaw that breaks cat-map ciphers. Different rotations per cell broke the symmetry.</p></div>
+</div>
+<div class="wrap"><p class="small" style="margin-top:22px">Computed in your browser, matching <code>nsleap/leapfrog.py</code> (24 rounds, 512-bit state). Details and what is not claimed: <code>docs/leapfrog.md</code>.</p></div>
+</section>
+</main>
+<script>
+{
+const $ = id => document.getElementById(id);
+const C = 8, R = 24;
+const stepsOf = o => o.ver === "3" ? ["kick", "drift", "kick", "advect", "force"] : ["kick", "drift", "advect", "force"];
+let STEPS = ["kick", "drift", "kick", "advect", "force"], LAST = R * 5;
+const RC = [0x428A2F98,0x71374491,0xB5C0FBCF,0xE9B5DBA5,0x3956C25B,0x59F111F1,0x923F82A4,0xAB1C5ED5,0xD807AA98,0x12835B01,0x243185BE,0x550C7DC3,0x72BE5D74,0x80DEB1FE,0x9BDC06A7,0xC19BF174,0xE49B69C1,0xEFBE4786,0x0FC19DC6,0x240CA1CC,0x2DE92C6F,0x4A7484AA,0x5CB0A9DC,0x76F988DA];
+const ROT = { cell: { A: [9,13,17,21,25,3,5,11], B: [7,19,23,29,1,15,27,10], D: [13,6,18,26,2,20,30,12], E: [22,11,4,16,28,8,24,19], F: [3,27,14,9,31,18,6,21] },
+              uni:  { A: Array(8).fill(9), B: Array(8).fill(7), D: Array(8).fill(13), E: Array(8).fill(22), F: Array(8).fill(3) } };
+const rotl = (x, r) => ((x << r) | (x >>> (32 - r))) >>> 0;
+let opt = { ver: "3", mix: "add", rot: "cell" };
+
+function substep(P, V, r, op, o) {
+  const lin = o.mix === "xor", t = ROT[o.rot];
+  const add = (x, y) => (lin ? x ^ y : x + y) >>> 0, and = (x, y) => lin ? 0 : (x & ~y) >>> 0, v1 = o.ver === "1", v3 = o.ver === "3", band = (x, y) => lin ? 0 : (x & y) >>> 0;
+  if (op === "kick") {      // kick: velocities from pressures
+    const f = P.map((_, i) => {
+      const s = add(P[i], rotl(P[(i + 1) % C], t.A[i]));
+      if (v1) return (rotl(s, t.B[i]) ^ P[(i + 1) % C]) >>> 0;
+      const g = add((rotl(s, t.B[i]) ^ P[(i + 3) % C]) >>> 0, rotl(P[(i + 5) % C], t.E[i]));
+      const h = (g ^ and(P[(i + 2) % C], P[(i + 6) % C])) >>> 0;
+      return v3 ? add(h, rotl(band(P[(i + 4) % C], P[(i + 7) % C]), t.F[i])) : h;
+    });
+    for (let i = 0; i < C; i++) V[i] = add(V[i], f[i]);
+  } else if (op === "drift") { // drift: pressures from velocities
+    const g = V.map((_, i) => {
+      let h = rotl(add(V[(i + C - 1) % C], V[i]), t.D[i]);
+      if (v1) return h;
+      h = add(h, V[(i + 4) % C]);
+      h = (h ^ and(V[(i + 2) % C], V[(i + 6) % C])) >>> 0;
+      return v3 ? add(h, rotl(band(V[(i + 3) % C], V[(i + 5) % C]), t.F[i])) : h;
+    });
+    for (let i = 0; i < C; i++) P[i] = (P[i] ^ g[i]) >>> 0;
+  }
+  else if (op === "advect") { P.unshift(P.pop()); V.unshift(...V.splice(C - 3, 3)); }
+  else P[0] = (P[0] ^ RC[r % RC.length]) >>> 0;
+}
+function trace(x, o, rounds = R) {     // states after every sub-step
+  const P = x.slice(0, C), V = x.slice(C), out = [P.concat(V)];
+  for (let r = 0; r < rounds; r++) for (const op of stepsOf(o)) { substep(P, V, r, op, o); out.push(P.concat(V)); }
+  return out;
+}
+const permute = (x, o, rounds) => trace(x, o, rounds).at(-1);
+const popc = x => { x -= x >>> 1 & 0x55555555; x = (x & 0x33333333) + (x >>> 2 & 0x33333333); return Math.imul(x + (x >>> 4) & 0x0F0F0F0F, 0x01010101) >>> 24; };
+const rand16 = () => Array.from(crypto.getRandomValues(new Uint32Array(16)));
+
+// self-check against the Python implementation
+{
+  const refs = [
+    [{ ver: "3", mix: "add", rot: "cell" }, [3651274755,3198899291,2418403651,3932609059,4174251251,3783814055,3305876283,1056947162,906436420,2451460700,1206261412,3076963301,3085576820,82568466,1112615796,856059076]],
+    [{ ver: "3", mix: "xor", rot: "cell" }, [323340566,593583722,352523773,3390017450,2815483110,206418286,14047521,1503551427,1950916955,3550351576,249910491,1229237811,2707492140,730636178,226646593,1823329715]],
+    [{ ver: "2", mix: "add", rot: "cell" }, [3596028787,3272907918,2451196528,3391778464,3704678789,1364305213,3436521356,328126672,2131196324,486092222,1586727427,2376664325,1792475811,2123729558,2948975982,2392844572]],
+    [{ ver: "2", mix: "xor", rot: "cell" }, [2063573497,2634343915,2391161563,243449500,4056739137,3931063505,3165668510,3496831327,2845317149,101124506,1411065562,2982346776,2086093929,3963718921,3977769034,2327373190]],
+    [{ ver: "1", mix: "add", rot: "cell" }, [2868439766,3158205035,648274177,3705845307,1806646147,3086073999,1655871197,200580368,1783404323,1582869077,3321887448,847995680,2406652551,2773050398,1264696945,3244186559]],
+    [{ ver: "1", mix: "xor", rot: "cell" }, [2341334338,2431403305,3758870963,3486798235,706517571,2628181244,1221672562,3289908743,352496949,789044712,2772260468,3415701344,4264935150,2966181529,883768341,871888779]]];
+  const x = [...Array(16).keys()];
+  const ok = refs.every(([o, r]) => permute(x, o, R).join() === r.join());
+  $("selfcheck").textContent = ok ? "Self-check: matches the Python reference output." : "Self-check FAILED against the Python reference.";
+}
+
+let X = rand16(), delta = Array(16).fill(0), traces = null, diffs = null, stage = 0;
+delta[0] = 1;
+const GAL = [0, 0, 0, 0, 0, 0, 0, 0].concat(Array(8).fill(0x80000000));
+function compute() {
+  const Y = X.map((w, i) => (w ^ delta[i]) >>> 0);
+  const a = trace(X, opt), b = trace(Y, opt);
+  diffs = a.map((s, i) => s.map((w, j) => (w ^ b[i][j]) >>> 0));
+  drawCurve(); show();
+}
+const cells = [];
+function buildGrid() {
+  const g = $("grid"); g.innerHTML = '<span></span><span class="h">pressure P</span><span class="h">velocity V</span>';
+  for (let c = 0; c < C; c++) {
+    const lab = document.createElement("span"); lab.className = "h"; lab.textContent = `cell ${c}`; g.append(lab);
+    for (const w of [c, C + c]) {
+      const s = document.createElement("div"); s.className = "strip";
+      for (let b = 31; b >= 0; b--) { const i = document.createElement("i"); i.dataset.w = w; i.dataset.b = b; s.append(i); cells.push(i); }
+      g.append(s);
+    }
+  }
+  g.addEventListener("click", e => { const i = e.target.closest("i"); if (!i) return; delta = Array(16).fill(0); delta[+i.dataset.w] = (1 << +i.dataset.b) >>> 0; setStage(0); compute(); });
+}
+function show() {
+  const d = diffs[stage];
+  for (const i of cells) { const on = d[i.dataset.w] >>> i.dataset.b & 1; i.className = on ? "on" : ""; if (stage === 0 && (delta[i.dataset.w] >>> i.dataset.b & 1)) i.classList.add("src"); }
+  const n = d.reduce((s, w) => s + popc(w), 0);
+  $("count").textContent = `${n} of 512 bits changed`;
+  const ns = STEPS.length, r = Math.ceil(stage / ns), k = (stage - 1) % ns;
+  $("stv").textContent = stage === 0 ? "input" : `round ${r}, after ${STEPS[k]}`;
+  const co = $("callout");
+  const same = d.every((w, i) => w === delta[i]);
+  if (stage > 0 && same && delta.join() === GAL.join()) { co.textContent = "The 8 flipped bits pass through unchanged: a uniform velocity shift is invisible to this version."; co.className = "bad"; }
+  else if (stage > 0 && stage % STEPS.length === 0 && same) { co.textContent = `Back to the starting bit at round ${r}: this version repeats.`; co.className = "bad"; }
+  else if (stage === LAST && opt.mix === "xor") { co.textContent = "Linear: every change here is predictable from the flipped bit alone."; co.className = "bad"; }
+  else { co.textContent = stage === 0 ? "Click a bit, then press Play." : ""; co.className = ""; }
+  const dot = $("dot"); if (dot) { dot.setAttribute("cx", cx(stage)); dot.setAttribute("cy", cy(n)); }
+}
+let cx, cy;
+function drawCurve() {
+  const s = $("curve"), W = s.clientWidth || 500, H = s.clientHeight || 220, L = 36, Rr = 10, T = 10, B = 26;
+  cx = i => L + (W - L - Rr) * i / LAST; cy = n => T + (H - T - B) * (1 - n / 512);
+  const ns = diffs.map(d => d.reduce((a, w) => a + popc(w), 0));
+  let h = "";
+  for (const v of [0, 256, 512]) h += `<line x1="${L}" x2="${W - Rr}" y1="${cy(v)}" y2="${cy(v)}" stroke="${v === 256 ? "var(--blue)" : "var(--rule)"}" ${v === 256 ? 'stroke-dasharray="5 4"' : ""}/><text x="${L - 6}" y="${cy(v) + 4}" text-anchor="end">${v}</text>`;
+  for (let r = 4; r <= 16; r += 4) h += `<text x="${cx(r * STEPS.length)}" y="${H - 8}" text-anchor="${r === 16 ? "end" : "middle"}">round ${r}</text>`;
+  h += `<path d="${ns.map((n, i) => `${i ? "L" : "M"}${cx(i).toFixed(1)} ${cy(n).toFixed(1)}`).join("")}" fill="none" stroke="var(--red)" stroke-width="2"/>`;
+  h += `<circle id="dot" r="5" fill="var(--ink)" cx="${cx(stage)}" cy="${cy(ns[stage])}"/>`;
+  s.innerHTML = h;
+}
+function setStage(v) { stage = Math.max(0, Math.min(LAST, v)); $("stage").value = stage; if (diffs) show(); }
+let timer = null;
+const stop = () => { clearInterval(timer); timer = null; $("play").textContent = "Play"; };
+$("stage").addEventListener("input", e => { stop(); setStage(+e.target.value); });
+$("prev").addEventListener("click", () => { stop(); setStage(stage - 1); });
+$("next").addEventListener("click", () => { stop(); setStage(stage + 1); });
+$("play").addEventListener("click", () => {
+  if (timer) return stop();
+  if (stage >= LAST) setStage(0);
+  $("play").textContent = "Pause";
+  timer = setInterval(() => { if (stage >= LAST) return stop(); setStage(stage + 1); }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 60 : 220);
+});
+$("newx").addEventListener("click", () => { X = rand16(); compute(); });
+$("gal").addEventListener("click", () => { delta = GAL.slice(); setStage(0); compute(); });
+document.querySelectorAll(".seg button").forEach(b => b.addEventListener("click", () => {
+  opt[b.dataset.k] = b.dataset.v;
+  STEPS = stepsOf(opt); LAST = R * STEPS.length; $("stage").max = LAST; if (stage > LAST) stage = LAST;
+  b.parentElement.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  compute(); $("verdict").textContent = ""; $("heat").innerHTML = "";
+}));
+
+// the distinguisher
+$("ar").addEventListener("input", () => { $("arv").textContent = $("ar").value; });
+$("arv").textContent = $("ar").value;
+$("attack").addEventListener("click", () => {
+  // try bit 0 and bit 31 of every word as the flipped input bit; keep the worst
+  const rounds = +$("ar").value, n = 256;
+  let best = { bias: -1 };
+  for (let w0 = 0; w0 < 16; w0++) for (const b0 of [0, 31]) {
+    const cnt = new Array(512).fill(0);
+    for (let s = 0; s < n; s++) {
+      const x = rand16(), y = x.slice(); y[w0] = (y[w0] ^ (1 << b0)) >>> 0;
+      const a = permute(x, opt, rounds), b = permute(y, opt, rounds);
+      for (let w = 0; w < 16; w++) { const d = a[w] ^ b[w]; for (let j = 0; j < 32; j++) cnt[w * 32 + j] += d >>> j & 1; }
+    }
+    const p = cnt.map(c => c / n), bias = Math.max(...p.map(v => Math.abs(v - 0.5)));
+    if (bias > best.bias) best = { bias, p, w0, b0 };
+  }
+  const h = $("heat"); h.innerHTML = "";
+  for (let w = 0; w < 16; w++) for (let j = 31; j >= 0; j--) {
+    const v = best.p[w * 32 + j], e = Math.min(1, Math.abs(v - 0.5) * 2), i = document.createElement("i");
+    i.style.background = `color-mix(in oklab, ${v > 0.5 ? "var(--red)" : "var(--blue)"} ${(e * 100).toFixed(0)}%, var(--cell))`;
+    i.title = `${w < 8 ? "P" : "V"}${w % 8} bit ${j}: flips ${(v * 100).toFixed(1)}%`;
+    h.append(i);
+  }
+  let galilean = true;
+  for (let s = 0; s < 4 && galilean; s++) { const x = rand16(), y = x.map((w, i) => (w ^ GAL[i]) >>> 0), a = permute(x, opt, rounds), b = permute(y, opt, rounds); galilean = a.every((w, i) => ((w ^ b[i]) >>> 0) === GAL[i]); }
+  const v = $("verdict"), src = `${best.w0 < 8 ? "P" : "V"}${best.w0 % 8} bit ${best.b0}`;
+  // random permutation, 256 samples, 32 x 512 output bits: largest bias about 0.13
+  if (galilean) { v.textContent = `Broken at ${rounds} rounds, and at any round count: flipping the top bit of every velocity word always flips exactly those 8 bits of the output.`; v.style.color = "var(--red)"; }
+  else if (best.bias > 0.25) { v.textContent = `Broken at ${rounds} round${rounds > 1 ? "s" : ""}: flipping ${src} makes an output bit ${(best.bias * 100).toFixed(0)} points away from 50%.`; v.style.color = "var(--red)"; }
+  else if (best.bias > 0.15) { v.textContent = `Suspicious at ${rounds} rounds: largest bias ${(best.bias * 100).toFixed(1)} points, above the ~13 a random permutation gives with 256 samples. More samples settle it (the Python tests confirm a real 15-point bias at 2 rounds of version 3).`; v.style.color = "var(--red)"; }
+  else { v.textContent = `Looks random to this attack at ${rounds} rounds: largest bias ${(best.bias * 100).toFixed(1)} points, about what a random permutation gives (13).`; v.style.color = "var(--ink)"; }
+});
+
+buildGrid(); compute(); setStage(0);
+new ResizeObserver(() => diffs && drawCurve()).observe($("curve"));
+}
+</script>
+</body>
+</html>

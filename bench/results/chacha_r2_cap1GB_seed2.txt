@@ -1,0 +1,17 @@
+RNG_test.exe using PractRand version 0.96
+RNG = RNG_stdin32, seed = unknown
+test set = core, folding = standard (32 bit)
+
+rng=RNG_stdin32, seed=unknown
+length= 1 kilobyte (2^10 bytes), time= 0.0 seconds
+  Test Name                         Raw       Processed     Evaluation       
+  FPF/16:all                        R= +23.4  p~=   2e-7    very suspicious  
+  ...and 5 test result(s) without anomalies
+
+rng=RNG_stdin32, seed=unknown
+length= 2 kilobytes (2^11 bytes), time= 0.1 seconds
+  Test Name                         Raw       Processed     Evaluation       
+  FPF/16:all                        R= +33.4  p~=   5e-13     FAIL           
+  FPF/16:cross                      R= +19.0  p~=  1.0e-11    FAIL           
+  ...and 6 test result(s) without anomalies
+

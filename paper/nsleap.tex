@@ -1,0 +1,520 @@
+\pdfoutput=1
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{carmine}{HTML}{C1121F}
+\definecolor{prussian}{HTML}{0B4F8A}
+
+\newcommand{\rotl}{\operatorname{rotl}}
+\newcommand{\xor}{\oplus}
+\newcommand{\band}{\mathbin{\&}}
+
+\title{NS-Leap: Authenticated Encryption from a Reversible Kick--Drift--Kick Permutation}
+\author{\IEEEauthorblockN{B. Araujo}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This paper presents \emph{NS-Leap}, an authenticated encryption scheme whose core permutation is modelled on a physics integrator. An incompressible flow preserves volume, so its time-$t$ map is a bijection, and the core of a symmetric cipher is a keyed bijection. The design borrows the kick--drift--kick structure of the integer leapfrog (velocity-Verlet) integrator, which physicists use for simulations that are reversible bit for bit and which has the structure of a Feistel network. The permutation is not a simulation of any physical system; the physics supplies its structure, not its security.
+
+NS-Leap uses standard modes, a counter-mode keystream and a keyed sponge MAC, with a 256-bit key, a 128-bit nonce and a 128-bit tag. Its new part is the permutation, \emph{Leapfrog-512}, which acts on a loop of eight cells. Each cell holds a 32-bit pressure word and a 32-bit velocity word. One round is a kick, a drift, a second kick, an advection and a forcing step.
+
+Three physical symmetries are deliberately broken, because each would be an attack: a uniform medium would give the linear part a short period, the failure mode of cat-map ciphers; Galilean invariance would give a probability-one differential and a MAC forgery; and half a Verlet step per round would mix too slowly.
+
+The attacks reported here (single-bit differentials, cube sums, a search for probability-one trails and linearization) reach two rounds, and NS-Leap uses 24. In a CP-SAT model of the permutation, no two-round differential trail has probability above $2^{-33}$; this is a statement about the model, not a proof about the cipher. On the PractRand test battery the keystream fails at two rounds and passes 32~GB from three rounds on, against four rounds for ChaCha. Novelty of design is claimed, not security. Neither NS-Leap nor Leapfrog-512 has had independent analysis, and neither should be used to protect real data.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Authenticated encryption, permutation design, ARX, Feistel network, leapfrog integrator, cryptanalysis
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Physics-inspired and chaos-based ciphers have a poor record~\cite{catmap1,catmap2}. They typically fail through finite-precision artefacts, low-dimensional dynamics or periodicity, and often the physics contributes no security at all.
+
+This work uses a part of the physics whose properties are exact rather than approximate.
+
+\begin{itemize}
+\item \textbf{Volume preservation suggests bijectivity.} The flow map of an incompressible fluid preserves volume in physical space, and a Hamiltonian flow preserves volume in phase space (Liouville's theorem). The discrete analogue of a volume-preserving map is a bijection of a finite state space.
+\item \textbf{The integer leapfrog is exactly invertible.} Levesque and Verlet~\cite{levesque} and the JANUS integrator~\cite{janus} run the leapfrog scheme on integers. Each half-step changes one set of variables by an amount computed only from the other set. Such a \emph{shear} is undone exactly by subtracting the same amount, so these simulations can run backwards bit for bit. Lattice shears are exactly symplectic~\cite{roundoff}.
+\item \textbf{A shear is a Feistel half-round.} Feistel networks~\cite{feistel} update one half of the state with a function of the other half. Velocity Verlet with two state halves is a three-half-round Feistel step. This analogy is not new: it has been noted informally, for example in an expository note on symplectic integrators~\cite{denker}. What is added here is a cipher built on it.
+\end{itemize}
+
+\paragraph{What the physics does and does not give} Leapfrog-512 has the \emph{shape} of velocity Verlet, kick--drift--kick, but it is not a discretisation of any Hamiltonian system or of the Navier--Stokes equations. The kick and drift amounts $f(P)$ and $g(V)$ are not gradients of a potential or kinetic energy, and the drift is applied with XOR rather than addition. Each half-step is an exactly invertible shear, so the permutation is bijective and has an exact inverse. Bijectivity does not imply symplecticity, however, and no symplectic or conserved structure is claimed; JANUS likewise distinguishes exact bitwise reversibility from formal symplecticity~\cite{janus}. Similarly, ``pressure'' and ``velocity'' are names for the two halves of the state. The descriptions of the kick as pressure accelerating the fluid, and of the drift as velocity transporting pressure, are analogies, not derivations. What the physics supplies is a construction principle, reversible shears with structured coupling, and a list of symmetries to avoid. A fair statement of the research question is whether structured, exactly reversible nonlinear dynamics of this kind can give a strong pseudorandom permutation.
+
+\paragraph{Contributions}
+\begin{enumerate}
+\item The specification of NS-Leap and of its permutation, Leapfrog-512 (Sections~\ref{sec:spec}--\ref{sec:aead}).
+\item A design rationale in which each choice breaks a physical symmetry that would otherwise be an attack (Section~\ref{sec:rationale}).
+\item A security analysis with the author's own attacks, a public challenge, and an explicit list of what is not claimed (Sections~\ref{sec:analysis}--\ref{sec:limits}).
+\end{enumerate}
+The paper is offered as a research and teaching artefact: a concrete design for cryptanalysts to attack, not a replacement for established AEAD schemes.
+
+\paragraph{What is new} Only the concrete round function. The Feistel structure, the add--rotate--XOR operations~\cite{chacha,speck}, the counter-mode keystream with feed-forward~\cite{chacha}, and the keyed sponge~\cite{sponge,ascon} are all borrowed. So is the broad idea. The correspondence between symplectic integrators and Feistel networks has been noted before in expository writing~\cite{denker}. Physics-inspired permutations have been proposed before, for example keyed permutations from chaotic Kolmogorov flows~\cite{scharinger}. Fluid dynamics has also been used in physical-layer encryption schemes~\cite{graphlayer}.
+
+The author is not aware of a prior cryptographic permutation built from the integer velocity-Verlet integrator in the form of Leapfrog-512. Nor is the author aware of prior use of a list of physical symmetries as a list of attacks to design against, as in Section~\ref{sec:rationale}. The literature search was short and not systematic, and relevant prior work may have been missed. The contribution is the concrete instantiation and its analysis, not the discovery of the analogy.
+
+\section{Overview}\label{sec:overview}
+
+This section describes the design informally. Sections~\ref{sec:spec} and~\ref{sec:aead} give the exact definitions, and Section~\ref{sec:rationale} explains each choice in detail.
+
+\paragraph{The state} Leapfrog-512 works on 512 bits arranged as a loop of eight cells, so cell~7 is next to cell~0. Each cell holds two 32-bit words, a \emph{pressure} $P_i$ and a \emph{velocity} $V_i$. All arithmetic wraps around modulo $2^{32}$. The names come from the fluid simulation the design is modelled on. For the cipher they are simply the two halves of the state.
+
+\paragraph{The one rule} Every step changes one half of the state using only the other half. Velocities are changed by an amount computed from the pressures, and pressures by an amount computed from the velocities. The half that is read does not change during the step, so the same amount can be recomputed afterwards and removed. This is why the whole permutation can be inverted exactly, however complicated the amounts are. It is the Feistel principle, and it is also how physicists make integer simulations that run backwards bit for bit.
+
+\paragraph{One round} A round has five steps, listed in Table~\ref{tab:overview}. Leapfrog-512 applies 24 rounds.
+
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{The five steps of a round. The amounts in the kick and drift combine additions, rotations, XORs and ANDs, with rotation amounts that differ from cell to cell.}
+\label{tab:overview}
+\begin{tabular}{@{}l l l >{\raggedright\arraybackslash}p{5.6cm} >{\raggedright\arraybackslash}p{6.6cm}@{}}
+\toprule
+Step & Changes & Reads & What it does & Why it is there\\
+\midrule
+kick & $V$ & $P$ & adds to each velocity an amount mixed from all eight pressures & the main nonlinear mixing; a key held in $P$ enters at the first operation\\
+drift & $P$ & $V$ & XORs into each pressure an amount mixed from seven of the velocities & passes changes back to the other half; mixing addition with XOR resists analysis\\
+kick & $V$ & $P$ & the same kick again, from the new pressures & a change made by the drift reaches the velocities within the same round\\
+advect & both & --- & pressures move one cell, velocities three & each word meets different rotation amounts every round and visits every cell\\
+force & $P_0$ & --- & XORs a round constant into $P_0$ & removes the all-zero fixed point and makes every round different\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{Encrypting} NS-Leap uses the permutation as a keystream generator (Figure~\ref{fig:overview}). The 256-bit key fills the eight pressures. The nonce, a block counter and the constant \texttt{"NS-Leap!"} fill the eight velocities. After 24 rounds the input is added back, giving 64 bytes of keystream that look random without the key. The message is XORed with the keystream, and the receiver repeats the computation and XORs again. The message never enters the permutation.
+
+The key goes into $P$ because a round starts with a kick, which reads $P$, so the key is mixed into every velocity by the first operation. With public values in $P$, an attacker could compute the first kick unaided, and a half-step would be wasted. In the keystream, an attacker can choose only the nonce, so they can place differences only in $V_0,\dots,V_5$. The MAC gives them more: Section~\ref{sec:analysis} separates the two.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=2pt, minimum height=7mm, font=\footnotesize, align=center},
+  arr/.style={-{Stealth[length=2mm]}, thick}]
+\node[box, draw=prussian, minimum width=29mm] (k) at (0,0.75) {key $\to P_0,\dots,P_7$};
+\node[box, draw=carmine, minimum width=29mm] (n) at (0,-0.75) {nonce, counter,\\constant $\to V_0,\dots,V_7$};
+\node[box, minimum width=28mm, minimum height=20mm, fill=black!5] (perm) at (3.8,0) {24 rounds of\\Leapfrog-512,\\then add the input};
+\node[box] (ks) at (6.5,0) {keystream};
+\node[draw, circle, inner sep=0pt, minimum size=5mm] (x) at (7.8,0) {$\oplus$};
+\node[box] (m) at (7.8,1.3) {message};
+\node[box] (c) at (9.3,0) {ciphertext};
+\draw[arr] (k.east) -- (perm.west |- k.east);
+\draw[arr] (n.east) -- (perm.west |- n.east);
+\draw[arr] (perm) -- (ks); \draw[arr] (ks) -- (x); \draw[arr] (m) -- (x); \draw[arr] (x) -- (c);
+\end{tikzpicture}
+\caption{How NS-Leap encrypts. The permutation turns the key, nonce and counter into keystream, and the message is XORed with it outside the permutation.}
+\label{fig:overview}
+\end{figure*}
+
+\paragraph{Authenticating} The tag uses the permutation in a second way. A secret MAC key, the first 32 bytes of keystream block~0, fills the pressures. The label (associated data) and the ciphertext are poured into the velocities 32 bytes at a time, with 24 rounds after each pour. The first 16 bytes of the velocities are the tag. The receiver recomputes it and rejects the message, without decrypting it, if the tags differ.
+
+\section{Background}
+
+\paragraph{Feistel and generalized Feistel networks} Split the state into halves $(L,R)$. A round $(L,R)\mapsto(R, L \xor F(R))$ is a bijection for any $F$~\cite{feistel}. Luby and Rackoff showed that three or four rounds with independent pseudorandom round functions give a pseudorandom permutation~\cite{lubyrackoff}. Their theorem does not apply to Leapfrog-512, whose round functions are fixed, public and structurally related. Here the Feistel structure guarantees only bijectivity. Generalized Feistel networks apply the same idea to many branches.
+
+\paragraph{ARX} Many fast designs use only modular addition, rotation and XOR. Examples are Salsa20, ChaCha~\cite{chacha} and Speck~\cite{speck}. The nonlinearity of $a + b \bmod 2^{32}$ comes only from carries, so its least significant bit is linear. Its most significant bit is linear for differences in that bit alone. Rotational cryptanalysis~\cite{rotational} exploits structure that survives word rotations.
+
+\paragraph{Integer symplectic integrators} For a separable Hamiltonian $H = T(v)+U(p)$, the velocity-Verlet step is
+\begin{align*}
+v &\leftarrow v - \tfrac{h}{2}\nabla U(p),\\
+p &\leftarrow p + h\nabla T(v),\\
+v &\leftarrow v - \tfrac{h}{2}\nabla U(p).
+\end{align*}
+It is symplectic and time-reversible~\cite{hairer}. Rounded to a lattice, each line is still an exactly invertible shear, and the scheme stays bit-reversible~\cite{levesque,janus,roundoff}. Leapfrog-512 keeps this shear structure but not the Hamiltonian origin of the updates.
+
+\paragraph{Why physics-based ciphers fail} Dynamical systems have often been used to build permutations, from keyed permutations induced by chaotic Kolmogorov flows~\cite{scharinger} to the Arnold cat map. The cat map is an area-preserving torus map used in many image-encryption schemes. Those schemes are repeatedly broken through the map's periodicity and through known-plaintext attacks~\cite{catmap1,catmap2}. Section~\ref{sec:rationale} shows how the same periodicity threatens a loop-shaped design, and how Leapfrog-512 avoids it.
+
+\section{Specification of Leapfrog-512}\label{sec:spec}
+
+\paragraph{State} Eight cells $i\in\mathbb{Z}_8$ form a loop. Cell $i$ holds a pressure $P_i$ and a velocity $V_i$, both in $\mathbb{Z}_{2^{32}}$, so the state is 512 bits. As 16 words, the state is $(P_0,\dots,P_7,V_0,\dots,V_7)$. All indices are taken mod~8, $+$ is addition mod $2^{32}$, $\xor$ is XOR, $\band$ is AND, and $\neg$ is bitwise complement. $\rotl(x, r)$ rotates the 32-bit word $x$ left by $r$ bits, $(x \ll r \bmod 2^{32}) \mid (x \gg (32 - r))$, with $1 \le r \le 31$ in every use. Parentheses fix the order of operations; in addition, $\neg$ binds tightest and $\band$ binds tighter than $\xor$ and $+$.
+
+\paragraph{Kick} Each velocity receives an amount computed only from the pressures:
+\begin{align*}
+s_i &= P_i + \rotl(P_{i+1}, a_i),\\
+f_i &= \bigl(\rotl(s_i, b_i) \xor P_{i+3}\bigr) + \rotl(P_{i+5}, e_i),\\
+f_i &\leftarrow f_i \xor (P_{i+2} \band \neg P_{i+6}),\\
+f_i &\leftarrow f_i + \rotl(P_{i+4}\band P_{i+7}, c_i),\\
+V_i &\leftarrow V_i + f_i \qquad (i = 0,\dots,7,\ \text{all } f_i \text{ computed first}).
+\end{align*}
+
+\paragraph{Drift} Each pressure receives an amount computed only from the velocities:
+\begin{align*}
+g_i &= \rotl(V_{i-1} + V_i, d_i) + V_{i+4},\\
+g_i &\leftarrow g_i \xor (V_{i+2}\band\neg V_{i+6}),\\
+g_i &\leftarrow g_i + \rotl(V_{i+3}\band V_{i+5}, c_i),\\
+P_i &\leftarrow P_i \xor g_i.
+\end{align*}
+
+\paragraph{Round} Round $r = 0,\dots,23$ applies five steps:
+\begin{enumerate}
+\item kick;
+\item drift;
+\item kick;
+\item advect: $P_i \leftarrow P_{i-1}$ and $V_i \leftarrow V_{i-3}$ for all $i$ simultaneously (pressure moves one cell, velocity three);
+\item force: $P_0 \leftarrow P_0 \xor K_r$.
+\end{enumerate}
+The round constants $K_0,\dots,K_{23}$ are the first 24 SHA-256 constants~\cite{fips180}, the first 32 bits of the fractional parts of the cube roots of the first 24 primes, used as 32-bit words. Appendix~\ref{sec:vectors} lists them. Figure~\ref{fig:round} shows one round.
+
+\paragraph{Rotation amounts} The amounts differ from cell to cell, for the reason given in Section~\ref{sec:rationale}:
+\[
+\begin{array}{l@{\;=\;}l}
+a & (9,13,17,21,25,3,5,11)\\
+b & (7,19,23,29,1,15,27,10)\\
+d & (13,6,18,26,2,20,30,12)\\
+e & (22,11,4,16,28,8,24,19)\\
+c & (3,27,14,9,31,18,6,21)
+\end{array}
+\]
+
+\paragraph{Inverse} The inverse is time reversal: undo the forcing and the advection, then subtract the second kick, XOR the drift amounts back in, and subtract the first kick. Each amount can be recomputed, because the half of the state it depends on is unchanged at that moment. It was verified that $\mathrm{unpermute}(\mathrm{permute}(x)) = x$ on random inputs.
+
+\paragraph{Fluid reading} The kick is ``pressure differences accelerate the fluid''. The drift is ``the velocity field transports pressure''. Advection is transport around the loop, and the forcing breaks the symmetry between rounds. The kick reads cells three to seven positions away because pressure in an incompressible flow is non-local: it solves a Poisson equation over the whole domain. The modular additions and AND terms play the role of the nonlinear advection term $u\cdot\nabla u$.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+  fn/.style={draw, rounded corners=2pt, fill=black!5, minimum width=12mm, minimum height=6mm, font=\small},
+  op/.style={draw, circle, inner sep=0pt, minimum size=4.2mm, font=\footnotesize, fill=white},
+  box/.style={draw, minimum width=30mm, minimum height=6.5mm, font=\small, fill=white},
+  arr/.style={-{Stealth[length=2mm]}, thick},
+  lab/.style={font=\footnotesize\itshape, anchor=east}]
+\node[box, draw=prussian] (P) at (0,0) {$P$: 8 pressures};
+\node[box, draw=carmine] (V) at (6,0) {$V$: 8 velocities};
+\draw[thick, prussian] (P.south) -- (0,-4.95);
+\draw[thick, carmine] (V.south) -- (6,-4.95);
+\node[fn] (f1) at (3,-1.2) {$f(P)$};
+\node[op] (a1) at (6,-1.2) {$+$};
+\draw[arr] (0,-1.2) -- (f1); \draw[arr] (f1) -- (a1);
+\node[lab] at (-1.8,-1.2) {kick};
+\node[fn] (g) at (3,-2.5) {$g(V)$};
+\node[op] (x1) at (0,-2.5) {$\oplus$};
+\draw[arr] (6,-2.5) -- (g); \draw[arr] (g) -- (x1);
+\node[lab] at (-1.8,-2.5) {drift};
+\node[fn] (f2) at (3,-3.8) {$f(P)$};
+\node[op] (a2) at (6,-3.8) {$+$};
+\draw[arr] (0,-3.8) -- (f2); \draw[arr] (f2) -- (a2);
+\node[lab] at (-1.8,-3.8) {kick};
+\node[box, draw=prussian] (rp) at (0,-5.3) {move $P$ by 1 cell};
+\node[box, draw=carmine] (rv) at (6,-5.3) {move $V$ by 3 cells};
+\node[lab] at (-1.8,-5.3) {advect};
+\node[op] (k) at (0,-6.5) {$\oplus$};
+\node[font=\small, anchor=west] at (0.35,-6.5) {round constant $K_r$ into $P_0$};
+\draw[arr] (rp) -- (k);
+\node[lab] at (-1.8,-6.5) {force};
+\draw[arr] (k) -- (0,-7.2); \draw[arr] (rv) -- (6,-7.2);
+\end{tikzpicture}
+\caption{One round of Leapfrog-512. Each half-step changes one half of the state using only the other half, so each is a Feistel half-round and can be undone exactly.}
+\label{fig:round}
+\end{figure*}
+
+\section{NS-Leap: authenticated encryption}\label{sec:aead}
+
+NS-Leap uses a 256-bit key $k$, a 128-bit nonce $n$ and a 128-bit tag. Its two building blocks follow standard designs. Let $\pi$ denote Leapfrog-512.
+
+\paragraph{Bytes and words} A byte string whose length is a multiple of 4 is read as 32-bit words in little-endian order: bytes $b_0 b_1 b_2 b_3$ give the word $b_0 + 2^8 b_1 + 2^{16} b_2 + 2^{24} b_3$. Words are written back to bytes the same way. The constant $\texttt{"NS-Leap!"}$ is the ASCII bytes \texttt{4e 53 2d 4c 65 61 70 21}, that is, the words \texttt{0x4c2d534e} and \texttt{0x21706165}.
+
+\paragraph{Keystream} The construction is ChaCha-style~\cite{chacha,rfc8439}. For a 64-bit block counter $j$, let $x$ be the 16 words
+\begin{align*}
+x = (&k_0,\dots,k_7,\; n_0,\dots,n_3,\; j \bmod 2^{32},\; \lfloor j/2^{32}\rfloor,\\
+&\texttt{0x4c2d534e},\; \texttt{0x21706165}),
+\end{align*}
+where $k_0,\dots,k_7$ and $n_0,\dots,n_3$ are the words of the key and nonce. Thus the key fills $P$, and the nonce, counter and constant fill $V$. The keystream block $B_j$ is the 64 bytes of the words $x_w + \pi(x)_w \bmod 2^{32}$, for $w = 0,\dots,15$.
+
+\paragraph{MAC} The MAC is a keyed sponge~\cite{sponge}. Given a 32-byte key $m$, associated data $a$ and ciphertext $c$:
+\begin{enumerate}
+\item Form the byte string $D = \bar a \,\|\, \bar c \,\|\, L$. Here $\bar a$ is $a$ followed by the fewest zero bytes that make its length a multiple of 32, and likewise $\bar c$. An empty $a$ or $c$ contributes nothing. $L$ is 32 bytes: $|a|$ and $|c|$ in bytes as 64-bit little-endian integers, then 16 zero bytes. The length block removes the ambiguity of zero padding.
+\item Set $P$ to the 8 words of $m$ and $V$ to zero.
+\item For each 32-byte block of $D$, in order: XOR its 8 words into $V_0,\dots,V_7$, then apply $\pi$ to the whole state.
+\item The tag is the first 16 bytes of $V_0,\dots,V_7$ after the last call, that is, the bytes of $V_0,\dots,V_3$.
+\end{enumerate}
+
+\paragraph{Encryption and decryption} To encrypt plaintext $p$ with associated data $a$:
+\begin{enumerate}
+\item The MAC key is $m$, the first 32 bytes of $B_0$, as in ChaCha20-Poly1305~\cite{rfc8439}. The rest of $B_0$ is discarded.
+\item The ciphertext $c$ is $p$ XORed with the first $|p|$ bytes of $B_1 \,\|\, B_2 \,\|\, \cdots$.
+\item The output is $c$ followed by the tag of $(m, a, c)$.
+\end{enumerate}
+Decryption recomputes the tag from the received $c$ and $a$, compares it with the received tag in constant time, and only then decrypts. On a mismatch it returns nothing. A nonce must never be reused with the same key. One message may contain up to $2^{64}-1$ keystream blocks, after which the counter would wrap; this limit is far beyond any practical message.
+
+This is an inner-keyed sponge. The key occupies the inner part $P$ (the capacity, $c = 256$ bits), which is never written by the data or output directly. Data enters and the tag leaves through the outer part $V$. As in every sponge, the permutation mixes the whole state between absorptions. Generic security of keyed sponges and duplexes with the key in the inner part has been analysed for an ideal permutation~\cite{keyedsponge,fullstate}: generic attacks need about $2^{c/2} = 2^{128}$ calls, matching the tag length. These results assume an ideal permutation, which Leapfrog-512 is not shown to be. Each nonce gives a fresh MAC key. Reusing a nonce reveals the XOR of the two plaintexts, as in any stream cipher.
+
+\paragraph{Two separate assumptions} The security of NS-Leap would rest on two assumptions, which need separate arguments.
+\begin{itemize}
+\item \textbf{Keystream.} The keyed function $(n, j) \mapsto x + \pi(x)$, with the key inside $x$, must behave like a pseudorandom function. ChaCha20 rests on the same kind of assumption. The keyed-sponge results above do not cover it.
+\item \textbf{MAC.} The keyed sponge is secure if $\pi$ behaves like an ideal permutation, within the generic bounds cited above. Those bounds say nothing once $\pi$ can be told apart from an ideal permutation. A structural property cheaper than the generic bound, such as a differential that passes through $\pi$ from $V$ to $V$, can turn directly into a forgery, as the Galilean trail of Section~\ref{sec:galilean} would for a drift without the AND terms. The MAC is also the more exposed use: the attacker chooses the data absorbed into $V$ adaptively, while the key in $P$ stays fixed, whereas the keystream only lets them choose the nonce.
+\end{itemize}
+Concrete limits on the number of messages, nonces, MAC queries or verification attempts, and a multi-user bound, have not been derived. Any such limits would follow from these assumptions, and neither assumption is established for Leapfrog-512.
+
+\section{Design rationale: breaking physical symmetries}\label{sec:rationale}
+
+A symmetry of the equations of motion is a structure that survives every step, and a structure that survives every round is exactly what a cipher must not have. Each of the following choices removes one.
+
+\subsection{A non-uniform medium: no translation symmetry}
+
+If every cell used the same rotation amounts, the linear part of a round would commute with the cell shift. A $\mathrm{GF}(2)$-linear map built from XORs and rotations that treats every cell alike lies in a group algebra of the cyclic group on 8 cells. Over $\mathrm{GF}(2)$ that algebra is local: $X^8+1 = (X+1)^8$. Invertible elements of such algebras have small orders that are powers of two, so the linear part would return to the identity after a few rounds. This is the periodicity that undoes cat-map ciphers.
+
+Leapfrog-512 therefore gives every cell its own rotation amounts, a non-uniform medium. The linear part of one round (additions replaced by XOR, AND terms removed) has order exactly 256. Written as a $512\times 512$ matrix $M$ over $\mathrm{GF}(2)$, it satisfies $M^{256} = I$ and $M^{128} \neq I$, computed by repeated squaring, so its order divides 256 and does not divide 128. Every round has the same $M$; only the round constant differs. An order that is a power of two also means $M$ is unipotent, that is, $M + I$ is nilpotent, since $(M+I)^{256} = M^{256} + I = 0$ over $\mathrm{GF}(2)$. The linear part alone is therefore far from a strong permutation, and the nonlinear terms must carry the security (see \emph{Linearization} in Section~\ref{sec:analysis}).
+
+\subsection{AND terms: no Galilean invariance}\label{sec:galilean}
+
+In a real fluid, adding the same velocity everywhere does not change the pressure dynamics. A drift that saw only $V_{i-1}+V_i$ would inherit this invariance. Let $\Delta$ flip the top bit of every velocity word, so that $\Delta = 2^{31}$ in each $V_i$. Then:
+\begin{itemize}
+\item the drift would see $(V_{i-1}+2^{31}) + (V_i + 2^{31}) = V_{i-1}+V_i \bmod 2^{32}$, and the pressures would be untouched;
+\item modular addition carries a top-bit difference through unchanged;
+\item advection maps a uniform pattern to itself.
+\end{itemize}
+The result would be $\pi(x\xor\Delta)=\pi(x)\xor\Delta$ for every $x$ and every number of rounds, a probability-one differential. Since the MAC absorbs data into $V$, flipping $\Delta$ in two consecutive data blocks would cancel inside the sponge and give a forgery.
+
+The drift of Leapfrog-512 still begins with $V_{i-1}+V_i$, so this sum still cancels the flip, and the added $V_{i+4}$ passes the flip on. What stops it are the two AND terms of each cell, $V_{i+2}\band\neg V_{i+6}$ and $V_{i+3}\band V_{i+5}$. Their output differences depend on the top bits of the words they read.
+
+The argument is exact, bit by bit. Suppose $P$ has no difference and every $V_i$ differs exactly in bit~31.
+\begin{itemize}
+\item The kick then adds the same $f_i$ to both copies of $V_i$. A difference in bit~31 alone passes through an addition unchanged, since the carry out of bit~31 is discarded.
+\item In the drift, $V_{i-1}+V_i$ has no difference, since $2^{31}+2^{31} \equiv 0$. Adding $V_{i+4}$ then gives a difference in bit~31 exactly.
+\item The two AND terms act bit by bit on inputs that differ only in bit~31, so each output difference is either zero or bit~31.
+\item After the XOR with the first term, $g_i$ differs in bit~31 or not at all. The second term is rotated by $c_i \ne 0$ before it is added, so its difference is zero or a single bit~$b < 31$.
+\end{itemize}
+Now use one fact about addition: if one addend differs only in bit~$b$ and the other has no difference in bits $0,\dots,b$, the sum differs in bit~$b$. The bits below $b$ agree in both computations, so the carry into bit~$b$ is the same. Carries therefore cannot cancel a lone bit-$b$ difference against a top-bit one. So $g_i$ has no difference only if both differences vanish: the first AND term must output exactly the bit-31 difference, and the second must output none. For $a \band \neg b$, flipping the top bits of both $a$ and $b$ flips the output's top bit exactly when those bits differ. For $a \band b$, it leaves the output unchanged exactly when they differ. Holding in every cell, this requires the top bits of $V_j$ and $V_{j+4}$ to differ, and those of $V_j$ and $V_{j+2}$ to differ, for every $j$. No assignment satisfies both: $V_0, V_2, V_4, V_6$ would have to alternate around a cycle of four and also differ across it. The flip therefore never passes even one round.
+
+An exhaustive search of all $2^{16}$ difference patterns built from the top bit, or from the bottom bit, of each word finds no probability-one trail, and the forgery above fails. The protection rests on this contradiction, not on removing the cancellation. Section~\ref{sec:trails} reports a variant that removes it.
+
+\subsection{A full Verlet step: fast mixing}
+
+A round with a single kick and a drift is half a Verlet step. In measurements, rounds of that shape left thousands of predictable input--output bit pairs after two rounds. Leapfrog-512 uses the full velocity-Verlet step, kick--drift--kick, so velocity is updated from the pressures both before and after the drift. Each half-step also carries an extra AND coupling. After two rounds, no predictable pair remains (Figure~\ref{fig:figs}).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.45\linewidth]{figures/avalanche.pdf}\hfill
+\includegraphics[width=0.45\linewidth]{figures/deterministic.pdf}
+\caption{Left: mean number of output bits that change after one random input bit is flipped, over 200 trials (ideal: 256, dashed). Right: number of predictable (input bit, output bit) pairs, meaning pairs where the output bit flipped in all or none of 48 trials, over all 512 input bits. From two rounds on there are none.}
+\label{fig:figs}
+\end{figure*}
+
+\section{Security analysis}\label{sec:analysis}
+
+\paragraph{Attacker models} NS-Leap uses $\pi$ in two ways, with different exposure.
+\begin{itemize}
+\item \textbf{Keystream.} The attacker chooses the nonce ($V_0,\dots,V_3$) and knows the counter ($V_4,V_5$). $V_6,V_7$ are fixed and $P$ holds the key. They see $x + \pi(x)$. Input differences are therefore confined to $V_0,\dots,V_5$, with no difference in $P$.
+\item \textbf{MAC.} The attacker chooses the associated data and ciphertext, which are XORed into all of $V$ before each call, while $P$ stays secret. A forgery needs an internal collision. One route is a difference in $V$ alone that, after one or more calls, again leaves a difference in $V$ alone, which the next data block can cancel. The relevant differentials therefore run from a $V$-only difference to a $V$-only difference. The Galilean flip of Section~\ref{sec:galilean} is of exactly this kind.
+\end{itemize}
+The trail search below places no restriction on the input or output difference, so its bounds cover both models.
+
+\paragraph{Statistical attacks} Table~\ref{tab:attacks} lists the attacks that were run and how many rounds each reaches. All are chosen-input distinguishers on reduced-round $\pi$, each needing at most about $2^{24}$ calls. They were run by the designer with modest computing power, and are a lower bound on what a skilled analyst could do.
+\begin{itemize}
+\item \textbf{Predictable output bit.} For each of the 512 input bits, flip it in 48 random inputs. An output bit that flips in all 48 trials, or in none, is predictable. For a random permutation, such a bit appears with probability about $2^{-38}$ per input bit.
+\item \textbf{Differential bias.} Flip one input bit in $n$ random inputs, and record how often each of the 512 output bits flips. The bias is the largest deviation from $1/2$. With $n = 2^{15}$, a random permutation gives about $0.01$.
+\item \textbf{Cube sums.} XOR the output over all $2^8$ values of 8 input bits, with the other bits random, and repeat 16 times. An output bit whose sum is the same in all 16 repetitions reveals low algebraic degree. Four cubes were used: bits 0--7 of $P_0$, bits 24--31 of $V_0$, bit 0 of every $P_i$, and bit 31 of every $V_i$.
+\item \textbf{Probability-one trails.} Every difference pattern made of the top bit, or of the bottom bit, of any subset of the 16 words ($2^{16}$ patterns each) was tested for an output difference that never varies.
+\end{itemize}
+
+\begin{table}[h]
+\centering
+\small
+\caption{Highest number of rounds each attack distinguishes from a random permutation. The bias at two rounds is about 0.15, far from deterministic. At three rounds the largest bias found, about 0.009, is what a random permutation gives.}
+\label{tab:attacks}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{5.5cm}>{\raggedright\arraybackslash}p{2.3cm}@{}}
+\toprule
+Attack & Rounds reached \\
+\midrule
+Probability-one trail (all top-bit and all bottom-bit patterns, $2^{16}$ each) & none found \\
+Predictable output bit after a single-bit flip (all 512 inputs) & 1 \\
+Single-bit differential bias, confirmed with $2^{15}$ samples & 2 \\
+Cube sums (four 8-bit cubes) & 1 \\
+Linearization (key recovery) & only without the nonlinear terms \\
+PractRand on the keystream, up to 32\,GB (Section~\ref{sec:practrand}) & 2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Automated trail search}\label{sec:trails} Leapfrog-512 was written as a graph of 32-bit additions, XORs and ANDs, with rotations, complements and round constants on its edges. The best differential and linear trails were then searched for with the CP-SAT solver of OR-Tools~\cite{ortools}, following the SAT and MILP approach of~\cite{mouha,kolbl,fu}. Modular addition uses the exact rules of Lipmaa and Moriai for differences~\cite{lipmaa} and of Wall\'en for linear masks~\cite{wallen}. An active AND bit costs one bit of probability or correlation. Each local rule was checked against exhaustive enumeration on 5-bit words. The weight of a trail is $-\log_2$ of its probability or absolute correlation. The solver returns the best trail it finds and a lower bound that holds for every trail in the model (Table~\ref{tab:trails}).
+
+\begin{table}[h]
+\centering
+\small
+\caption{Trail weights found by the solver ($-\log_2$ of probability or absolute correlation). One-round linear search is optimal. The two-round searches stopped after 20 to 30 minutes on 16 cores, so the optimum lies between the two columns.}
+\label{tab:trails}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}c cc cc@{}}
+\toprule
+& \multicolumn{2}{c}{Differential} & \multicolumn{2}{c}{Linear}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Rounds & best found & lower bound & best found & lower bound\\
+\midrule
+1 & 22 & 21 & 6 & 6\\
+2 & 132 & 33 & 46 & 22\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Dependent AND gates} The first version of the model treated every AND gate as independent, which is the usual simplification. It reported the Galilean flip of Section~\ref{sec:galilean} as a one-round trail of weight 16 that repeats every round. A weight-16 trail should be followed by about $2^{20-16} = 16$ of $2^{20}$ random pairs. None was, which shows that the independent model is unsound for this trail: the conditions it needs contradict each other (Section~\ref{sec:galilean}).
+
+Each AND gate's output difference is an exact affine function of the values it reads: for inputs $x, y$ with differences $\delta x, \delta y$, the output difference of $x \band y$ is $\delta x \cdot y \xor x \cdot \delta y \xor \delta x \cdot \delta y$, bit by bit. The model gives one value variable to each bit of each intermediate word. An intermediate word is a node of the computation graph at a fixed position in a fixed round, so values are shared only between gates that read the same word at the same time. Each AND output difference is then derived from those values. This removes contradictory AND conditions, and Table~\ref{tab:trails} uses this model. Value conditions imposed by additions are not modelled.
+
+\paragraph{A variant without the cancellation} Rotating $V_i$ inside the drift sum, as the kick already rotates $P_{i+1}$, removes the cancellation itself. In the model it gave essentially the same bounds (one round: 22 found, 21 bound; two rounds: 143 and 35). Adopting it would change every output and the published challenge, for no measured gain, so the design was kept. It remains the obvious tweak if later analysis finds a way to exploit the cancellation.
+
+\paragraph{Caveats} Additions are still assumed independent (the Markov assumption). An AND condition imposed by two gates is counted twice. A differential or linear hull may be stronger than its best trail. The bounds are therefore statements about the model, not proofs about the cipher. As a heuristic only: if the two-round differential bound held for each of the twelve two-round blocks of a 24-round permutation, no trail would have probability above $2^{-396}$.
+
+\paragraph{Linearization} If every addition is replaced by XOR and the AND terms are removed, the keystream is affine in the key over $\mathrm{GF}(2)$. Three known 64-byte blocks then give a linear system. Gaussian elimination recovers a key that is equivalent on every block. At 24 rounds the system has rank 247, so 9 linear combinations of key bits do not affect the keystream of this linear variant, and any key that agrees on the other 247 is equivalent. The same procedure applied to the real cipher returns a wrong key. This is a check that the nonlinear terms matter, not an attack on NS-Leap.
+
+\paragraph{Statistical test battery}\label{sec:practrand} The NS-Leap keystream was tested with version 0.96 of PractRand~\cite{practrand}, a general-purpose battery for random number generators, with reduced-round ChaCha as a reference. Both ciphers ran in their normal counter mode, with the input added back after the permutation, a fixed random key and nonce, and a block counter starting at zero. ChaCha with $r$ rounds alternates column and diagonal rounds, the convention of reduced-round cryptanalysis, so ChaCha20 has $r = 20$. Both generators were checked against the test vectors of Appendix~\ref{sec:vectors}, the ChaCha20 vector of RFC~8439~\cite{rfc8439} and an independent ChaCha implementation at reduced round counts. Each configuration was run with two keys, and PractRand reported from 1\,KB up to a cap of 1, 10 or 32\,GB. Table~\ref{tab:practrand} gives the length at which each configuration first failed.
+
+\begin{table}[h]
+\centering
+\small
+\caption{PractRand on the keystream of reduced-round NS-Leap and ChaCha, two keys each. Where the two keys differ, both lengths are given. Rows 5 and 6 were run to 1\,GB only. At 32\,GB every passing run ended with no anomaly among 228 test results; a few results rated ``unusual'', PractRand's mildest flag, appeared at shorter lengths for both ciphers, ChaCha20 included.}
+\label{tab:practrand}
+\begin{tabular}{@{}ccc@{}}
+\toprule
+Rounds & NS-Leap & ChaCha \\
+\midrule
+1 & fails at 1--2\,KB & fails at 1\,KB \\
+2 & fails at 64\,MB and 1\,GB & fails at 2--4\,KB \\
+3 & passes 32\,GB & fails at 2 and 4\,GB \\
+4 & passes 32\,GB & passes 32\,GB \\
+5, 6 & pass 1\,GB & pass 1\,GB \\
+full (24 and 20) & passes 32\,GB & passes 32\,GB \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+NS-Leap passes from three rounds and ChaCha from four, so at this data size full NS-Leap has a margin of $24/3 = 8$ and ChaCha20 of $20/4 = 5$. Per round NS-Leap mixes more, but a round costs about six times as much (see \emph{Cost} below), so per word operation ChaCha reaches the same statistical quality more cheaply. Three further limits apply. A cap of 32\,GB is well short of the 1\,TB often quoted, and a round count that passes here may fail with more data. PractRand's own published results list three-round ChaCha as failing at 32\,MB; its implementation makes an odd final round a second diagonal round, so that variant differs from the one tested here. Above all, a generic battery sees only the keystream of one key. It cannot detect structure that needs chosen inputs, such as the Galilean trail of Section~\ref{sec:galilean}, so passing is necessary but far from sufficient.
+
+\paragraph{Round count} The best attacks reported here reach two rounds, and Leapfrog-512 uses 24, a factor of twelve. The comparison with ChaCha, 20 rounds against published attacks on 7~\cite{latin}, is not like for like. Those attacks come from many analysts over many years, while those reported here are simple distinguishers run by the designer. The PractRand battery puts the edge at the same place: two-round NS-Leap fails and three rounds pass 32~GB (Section~\ref{sec:practrand}). A margin factor also says nothing about attacks nobody has tried yet. The Galilean-invariant drift of Section~\ref{sec:rationale} shows how a single overlooked structure can defeat any number of rounds.
+
+\paragraph{Cost} A round has three half-steps with 8 word functions each: 88 additions, 48 XORs, 48 ANDs (24 of them with a complemented input), 80 rotations and one constant, about 290 word operations. A 24-round call therefore costs about 7{,}000 operations, roughly seven times the 976 of a ChaCha20 block. NS-Leap needs one call per 64 bytes of keystream and two more to absorb the same 64 bytes into the MAC. For long messages that is about 20 times the core work of ChaCha20, before counting Poly1305, which is cheap by comparison. Every message also costs two fixed calls: $B_0$ for the MAC key, and the length block. A 64-byte message with no associated data therefore needs 5 calls, and short messages pay proportionally more. These are operation counts, not measured speeds. The eight word functions of a half-step are independent, so they vectorise well, but no optimized implementation has been written. The only speeds measured are those of the plain scalar C keystream generators used in Section~\ref{sec:practrand}, compiled the same way and run on one core of a desktop PC: 0.14\,GB/s for NS-Leap and 0.77\,GB/s for ChaCha20, a ratio of about 5.5.
+
+\section{Public challenge}\label{sec:challenge}
+
+To invite outside attacks, a self-contained challenge has been published. It contains:
+\begin{itemize}
+\item the full specification and a reference implementation of a 16-round instance of Leapfrog-512;
+\item a secret 37-byte message sealed under a fresh random key;
+\item a 133-byte known-plaintext pair under the same key and a different nonce.
+\end{itemize}
+The goals, in increasing difficulty, are distinguishing (reduced-round results welcome), forgery, key recovery and message recovery; the challenge lists them in the reverse order. The key is kept separately.
+
+At the time of writing, three independent attempts on the challenge had been made. None recovered the message or the key, produced a forgery, or reported a reduced-round result beyond two rounds. This is a sanity check, not evidence of security: informal attempts rarely include the extensive computation that real cryptanalysis needs.
+
+\section{Limitations and non-claims}\label{sec:limits}
+
+\begin{itemize}
+\item \textbf{No security level is claimed.} The 256-bit key does not imply 256-bit security.
+\item \textbf{No proof.} Sponge and counter-mode proofs assume an ideal permutation, and Leapfrog-512 has not been shown to behave like one. Bijectivity is proved by construction; pseudorandomness is a hypothesis.
+\item \textbf{No justified round count.} The 24 rounds are twelve times the rounds the attacks reported here reach. That ratio is not a security argument until stronger attacks have been tried.
+\item \textbf{No usage limits.} No bounds are given on queries, nonces, verification attempts or users.
+\item \textbf{Unanalysed beyond this paper.} The trail search covers two rounds and rests on the simplifications in Section~\ref{sec:trails}. No differential-linear, rotational, integral or division-property analysis has been done, and no algebraic degree bounds have been derived.
+\item \textbf{Not constant-time.} The reference implementation does not guarantee constant-time execution and may leak key information through timing. The design itself uses only word additions, XORs, rotations and ANDs, with no table lookups and no data-dependent branches, so a constant-time implementation is straightforward on any processor. This contrasts with AES, whose table-based software implementations leak the key through cache timing~\cite{bernsteinaes,osvik}; AES-GCM is constant-time in practice only with hardware instructions such as AES-NI and carry-less multiplication, or with bitsliced code~\cite{kasper}. ChaCha20 shares this advantage with Leapfrog-512.
+\item \textbf{No advantage over standard ciphers.} ChaCha20-Poly1305~\cite{rfc8439} and Ascon-AEAD128, standardised by NIST in SP~800-232~\cite{sp800232}, are faster and have years of public analysis.
+\item \textbf{No connection to Navier--Stokes hardness.} No physical problem is being solved. The physics supplies structure: invertibility, coupling and vocabulary. Any security comes from the ARX-and-AND mixing.
+\end{itemize}
+
+\section{Conclusion}
+
+Reading ``incompressible flow'' as ``bijection'', and borrowing the integer leapfrog's shear structure as a Feistel network, gives a permutation design that is easy to explain and exactly invertible by construction. The physics also tells the designer what to avoid. Each of the following symmetries would be an attack:
+\begin{itemize}
+\item a homogeneous medium is periodic;
+\item a Galilean-invariant flow ignores a uniform velocity shift;
+\item half a Verlet step mixes too slowly.
+\end{itemize}
+Symmetries of the physical equations are exactly what a cipher must not have. Leapfrog-512 is offered as a teaching example and as a target. Reduced-round breaks beyond two rounds would be the most valuable outcome.
+
+\section*{Acknowledgment}
+
+The design, reference implementation, cryptanalysis code and text of this paper were developed with the assistance of Claude, an AI model by Anthropic. The author reviewed the work and takes full responsibility for its content.
+
+\section*{Code Availability}
+
+A reference implementation, the test vectors of Appendix~\ref{sec:vectors}, and the code for the statistical attacks and the trail search are available in the NS-Leap source repository, together with the PractRand logs.
+
+\appendix
+\section{Test vectors}\label{sec:vectors}
+
+Words are written in hexadecimal, and byte strings as hexadecimal bytes in order.
+
+\paragraph{Round constants} $K_0,\dots,K_{23}$, row by row:
+\begin{center}\small\ttfamily
+\begin{tabular}{@{}llll@{}}
+428a2f98 & 71374491 & b5c0fbcf & e9b5dba5 \\
+3956c25b & 59f111f1 & 923f82a4 & ab1c5ed5 \\
+d807aa98 & 12835b01 & 243185be & 550c7dc3 \\
+72be5d74 & 80deb1fe & 9bdc06a7 & c19bf174 \\
+e49b69c1 & efbe4786 & 0fc19dc6 & 240ca1cc \\
+2de92c6f & 4a7484aa & 5cb0a9dc & 76f988da
+\end{tabular}
+\end{center}
+
+\paragraph{Leapfrog-512, 24 rounds} Input $(P_0,\dots,P_7,V_0,\dots,V_7) = (0, 1, \dots, 15)$. Output:
+\begin{center}\small\ttfamily
+\begin{tabular}{@{}llll@{}}
+d9a20803 & beab545b & 9025e943 & ea66da23\\
+f8ce04f3 & e1886ba7 & c50bab3b & 3effbbda\\
+36071f44 & 921e525c & 47e616a4 & b766bbe5\\
+b7ea2a74 & 04ebe512 & 42512b74 & 33066cc4
+\end{tabular}
+\end{center}
+
+\paragraph{Keystream} Key $k = $ \texttt{00 01 \dots\ 1f}, nonce $n = $ \texttt{00 01 \dots\ 0f}, counter $j = 1$. Block $B_1$:
+\begin{center}\small\ttfamily
+\begin{tabular}{@{}l@{}}
+47f21648e00b996f7cb7d9fe71466db7\\
+d0959465b008c6fc1136d4abe7ebea79\\
+2f3b174b5e7c8d18b04d2005e4457779\\
+3379ba1d8f572d96003fed34ebfbbf2f
+\end{tabular}
+\end{center}
+
+\paragraph{NS-Leap} Same key and nonce, plaintext \texttt{"hello NS-Leap"} (13 bytes), associated data \texttt{"v1"}. Ciphertext followed by the 16-byte tag:
+\begin{center}\small\ttfamily
+\begin{tabular}{@{}l@{}}
+2f977a248f2bd73c51fbbc9f01 \\
+bea527faf7226e2c2b83749e13ba05e5
+\end{tabular}
+\end{center}
+
+\begin{thebibliography}{99}
+\bibitem{feistel} H.~Feistel. Cryptography and computer privacy. \emph{Scientific American} 228(5), 1973.
+\bibitem{lubyrackoff} M.~Luby and C.~Rackoff. How to construct pseudorandom permutations from pseudorandom functions. \emph{SIAM J. Computing} 17(2), 1988.
+\bibitem{chacha} D.~J.~Bernstein. ChaCha, a variant of Salsa20. \emph{SASC Workshop}, 2008.
+\bibitem{speck} R.~Beaulieu, D.~Shors, J.~Smith, S.~Treatman-Clark, B.~Weeks and L.~Wingers. The SIMON and SPECK families of lightweight block ciphers. IACR ePrint 2013/404.
+\bibitem{sponge} G.~Bertoni, J.~Daemen, M.~Peeters and G.~Van Assche. Cryptographic sponge functions. 2011.
+\bibitem{ascon} C.~Dobraunig, M.~Eichlseder, F.~Mendel and M.~Schl\"affer. Ascon v1.2: lightweight authenticated encryption and hashing. \emph{J. Cryptology} 34, 2021.
+\bibitem{rotational} D.~Khovratovich and I.~Nikoli\'c. Rotational cryptanalysis of ARX. \emph{FSE} 2010.
+\bibitem{latin} J.-P.~Aumasson, S.~Fischer, S.~Khazaei, W.~Meier and C.~Rechberger. New features of Latin dances: analysis of Salsa, ChaCha, and Rumba. \emph{FSE} 2008.
+\bibitem{levesque} D.~Levesque and L.~Verlet. Molecular dynamics and time reversibility. \emph{J. Statistical Physics} 72, 1993.
+\bibitem{janus} H.~Rein and D.~Tamayo. JANUS: a bit-wise reversible integrator for N-body dynamics. \emph{MNRAS} 473, 2018. arXiv:1704.07715.
+\bibitem{roundoff} D.~J.~D.~Earn. Symplectic integration without roundoff error. In V.~G.~Gurzadyan and D.~Pfenniger (eds.), \emph{Ergodic Concepts in Stellar Dynamics}, Lecture Notes in Physics 430, pp.~122--130, Springer, 1994. arXiv:astro-ph/9408024.
+\bibitem{hairer} E.~Hairer, C.~Lubich and G.~Wanner. \emph{Geometric Numerical Integration}. Springer, 2nd ed., 2006.
+\bibitem{catmap1} I.~El~Hanouti, H.~El~Fadili and K.~Zenkouar. Breaking an image encryption scheme based on Arnold map and Lucas series. \emph{Multimedia Tools and Applications}, 2020. arXiv:1910.11678.
+\bibitem{catmap2} A.~Bhowmik, E.~Hossain and M.~Hasan. A review of cryptosystems based on multi layer chaotic mappings. arXiv:2208.06002, 2022.
+\bibitem{bernsteinaes} D.~J.~Bernstein. Cache-timing attacks on AES. Technical report, 2005.
+\bibitem{osvik} D.~A.~Osvik, A.~Shamir and E.~Tromer. Cache attacks and countermeasures: the case of AES. \emph{CT-RSA} 2006.
+\bibitem{kasper} E.~K\"asper and P.~Schwabe. Faster and timing-attack resistant AES-GCM. \emph{CHES} 2009.
+\bibitem{mouha} N.~Mouha, Q.~Wang, D.~Gu and B.~Preneel. Differential and linear cryptanalysis using mixed-integer linear programming. \emph{Inscrypt} 2011.
+\bibitem{kolbl} S.~K\"olbl, G.~Leander and T.~Tiessen. Observations on the SIMON block cipher family. \emph{CRYPTO} 2015.
+\bibitem{fu} K.~Fu, M.~Wang, Y.~Guo, S.~Sun and L.~Hu. MILP-based automatic search algorithms for differential and linear trails for Speck. \emph{FSE} 2016.
+\bibitem{lipmaa} H.~Lipmaa and S.~Moriai. Efficient algorithms for computing differential properties of addition. \emph{FSE} 2001.
+\bibitem{wallen} J.~Wall\'en. Linear approximations of addition modulo $2^n$. \emph{FSE} 2003.
+\bibitem{ortools} L.~Perron and F.~Didier. CP-SAT. Google OR-Tools.
+\bibitem{keyedsponge} E.~Andreeva, J.~Daemen, B.~Mennink and G.~Van Assche. Security of keyed sponge constructions using a modular proof approach. \emph{FSE} 2015.
+\bibitem{denker} J.~S.~Denker. Basic properties of a symplectic integrator. Online note, \texttt{av8n.com/physics/symplectic-integrator.htm}.
+\bibitem{scharinger} J.~Scharinger. Fast encryption of image data using chaotic Kolmogorov flows. \emph{Journal of Electronic Imaging} 7(2):318--325, 1998.
+\bibitem{graphlayer} Graph layer security: encrypting information via common networked physics. arXiv:2006.03568, 2020.
+\bibitem{sp800232} NIST. \emph{SP 800-232: Ascon-Based Lightweight Cryptography Standards for Constrained Devices}. 2025.
+\bibitem{rfc8439} Y.~Nir and A.~Langley. ChaCha20 and Poly1305 for IETF protocols. RFC 8439, 2018.
+\bibitem{practrand} C.~Doty-Humphrey. PractRand, version 0.96. Software library of random number generators and statistical tests, \texttt{pracrand.sourceforge.net}.
+\bibitem{fips180} NIST. \emph{FIPS 180-4: Secure Hash Standard}. 2015.
+\bibitem{fullstate} J.~Daemen, B.~Mennink and G.~Van Assche. Full-state keyed duplex with built-in multi-user support. \emph{ASIACRYPT} 2017.
+\end{thebibliography}
+
+\end{document}

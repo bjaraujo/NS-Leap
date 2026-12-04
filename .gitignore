@@ -1,0 +1,19 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# build outputs
+bench/ksgen
+bench/ksgen.exe
+bench/PractRand/
+PractRand_*.zip
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.toc
+paper/*.synctex.gz
+
+# never commit keys
+*SECRET*
+*.key
