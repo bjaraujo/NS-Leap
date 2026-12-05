@@ -54,24 +54,26 @@ The design changed three times because of attacks run against it. Versions 1 and
 | Galilean trail (probability 1) | all rounds | none found | none found (1-round search over all 2¹⁶ top-bit and bottom-bit patterns) |
 | Deterministic output bit after a single-bit flip (all 512 input bits) | 4 rounds | 2 rounds | 1 round |
 | Bias after a single-bit flip, confirmed with 32,768 samples | 4 rounds | 2 rounds | 2 rounds (about 0.15, not deterministic); round 3 is at the noise level |
-| Cube test (8-bit cubes; 12-bit for v2) | all rounds | 2 rounds | 1 round |
+| Cube test (8-bit cubes; 12-bit for v2; 8 to 24 bits for v3) | all rounds | 2 rounds | 1 round |
 
 Version 3 uses 24 rounds: 12× the best round count our attacks reach, a larger ratio than ChaCha20 (20 rounds) against its 7-round attacks, and each round does 1.5× the half-steps of version 2. It used 16 rounds until the challenge below was written, then 20. A professional analysis (complete differential and linear trail search, differential-linear, rotational, integral and algebraic attacks) would almost certainly reach more rounds. These are the simple attacks one person ran in an afternoon, and version 1 shows how much one missed idea matters.
 
 6. **Automated trail search (version 3).** [`analysis/trails.py`](../analysis/trails.py) writes the permutation as a graph of word operations and asks a CP-SAT solver (Google OR-Tools, `pip install ortools`) for the best differential and linear trails. Addition follows Lipmaa–Moriai (differences) and Wallén (masks), AND gates cost one bit per active bit, and [`tests/test_trails.py`](../tests/test_trails.py) checks every local rule against brute force on 5-bit words. Weight is −log₂ of the probability or correlation; the solver returns the best trail it finds and a proven lower bound for the model.
 
-| Rounds | Differential: best found | Differential: proven bound | Linear: best found | Linear: proven bound |
+| Rounds | Differential: best found | Differential: lower bound | Linear: best found | Linear: lower bound |
 |---|---|---|---|---|
 | 1 | 22 | 21 | 6 | 6 (optimal) |
-| 2 | 132 | 33 | 46 | 22 |
+| 2 | 132 | 42 (solver: 33) | 46 | 22 |
 
-The 2-round searches ran for 30 and 20 minutes and stopped far from optimal, so the true 2-round optimum lies between the two columns.
+The 2-round searches ran for 30 and 20 minutes and stopped far from optimal, so the true 2-round optimum lies between the two columns. The 2-round differential bound of 42 is better than the solver's own 33: the rounds of a trail are themselves one-round trails, so t rounds weigh at least 21t. In the model, a 24-round trail therefore weighs at least 504.
 
-The first version of the model treated every AND gate as independent, the usual simplification. It then reported the Galilean flip (top bit of all 8 velocities) as a 1-round trail of weight 16 that repeats every round. Random pairs never follow it (0 of 2²⁰). For the flip to pass the drift, each cell needs the top bits of V[j] and V[j+4] to differ and those of V[j] and V[j+2] to differ, and no assignment of 8 bits does both. The model now gives each value bit read by an AND gate a single shared variable, which rejects that trail; the table uses that model. The flip is still cancelled exactly by the drift's sum V[i−1] + V[i], and only this contradiction stops it. A variant that rotates V[i] inside that sum removes the cancellation, but its bounds were no better (1 round: 22/21; 2 rounds: 143/35), so version 3 is unchanged.
+The first version of the model treated every AND gate as independent, the usual simplification. It then reported the Galilean flip (top bit of all 8 velocities) as a 1-round trail of weight 16 that repeats every round. Random pairs never follow it (0 of 2²⁰). For the flip to pass the drift, each cell needs the top bits of V[j] and V[j+4] to differ and those of V[j] and V[j+2] to differ, and no assignment of 8 bits does both. The model now gives each value bit read by an AND gate a single shared variable, which rejects that trail; the table uses that model. The flip is still cancelled exactly by the drift's sum V[i−1] + V[i], and only this contradiction stops it. A variant that rotates V[i] inside that sum removes the cancellation, but its bounds were no better (1 round: 22/21; 2 rounds: 143 found, solver bound 35, 42 by the same argument), so version 3 is unchanged.
 
 Caveats: additions are still treated as independent, an AND condition imposed twice is still counted twice, and a differential or linear hull can be stronger than its best trail. These are model bounds, not proofs.
 
-7. **Statistical test battery (PractRand).** [`bench/`](../bench/) holds a C keystream generator for NS-Leap and reduced-round ChaCha, checked against the Python code, RFC 8439 and an independent ChaCha, and a script that pipes it into PractRand 0.96. Results, with two keys each ([`bench/results/practrand.md`](../bench/results/practrand.md)):
+7. **Larger cubes, algebraic degree and rotational pairs.** [`analysis/run_distinguishers.py`](../analysis/run_distinguishers.py) places cubes of 8 to 24 bits only where an attacker has them (V0–V5 for the keystream, all of V for the permutation with a secret P): 480 configurations over 1 to 4 rounds. Every cube distinguishes 1 round; none shows anything at 2 or more. A naive degree upper bound ([`analysis/degree.py`](../analysis/degree.py)) is already at the maximum for every output bit after 2 rounds, so it certifies nothing. Rotational pairs of the permutation (all 31 rotations, 2^22 inputs each) show a bias after 1 round and none after 2 to 4, with or without the round constants. That is a related-key test of the permutation, not a search for low-probability rotational-XOR trails, which has not been done. Logs are in [`analysis/results/`](../analysis/results/).
+
+8. **Statistical test battery (PractRand).** [`bench/`](../bench/) holds a C keystream generator for NS-Leap and reduced-round ChaCha, checked against the Python code, RFC 8439 and an independent ChaCha, and a script that pipes it into PractRand 0.96. Results, with two keys each ([`bench/results/practrand.md`](../bench/results/practrand.md)):
 
 | Rounds | NS-Leap | ChaCha |
 |---|---|---|

@@ -6,6 +6,8 @@ venv/
 # build outputs
 bench/ksgen
 bench/ksgen.exe
+analysis/distinguish
+analysis/distinguish.exe
 bench/PractRand/
 PractRand_*.zip
 paper/*.aux

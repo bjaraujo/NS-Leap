@@ -58,6 +58,8 @@ Both pages check themselves against the Python implementation's test vectors whe
 | [`tests/`](tests/) | Inverses, test vectors, regression digests, the linear-variant key recovery, the version 1 forgery, avalanche, and checks of the trail-search model. |
 | [`analysis/trails.py`](analysis/trails.py) | Differential and linear trail search with the CP-SAT solver of OR-Tools. |
 | [`analysis/linear_order.py`](analysis/linear_order.py) | Exact order of the linearised round over GF(2). |
+| [`analysis/distinguish.c`](analysis/distinguish.c), [`analysis/run_distinguishers.py`](analysis/run_distinguishers.py) | Cube and rotational distinguishers, with logs in [`analysis/results/`](analysis/results/). |
+| [`analysis/degree.py`](analysis/degree.py) | Upper bounds on the algebraic degree. |
 | [`bench/`](bench/) | C keystream generator for NS-Leap and reduced-round ChaCha, and the PractRand sweep with its results. |
 | [`challenge/`](challenge/) | A public cryptanalysis challenge (16 rounds) with a self-contained reference implementation. |
 | [`docs/design.md`](docs/design.md) | Design notes: how each attack shaped the design, and what is borrowed. |
@@ -76,6 +78,10 @@ The trail-search tests need OR-Tools (`pip install ortools`) and are skipped wit
 python -m analysis.trails diff 2 --time 600     # best two-round differential trail
 python -m analysis.trails lin 1                 # best one-round linear trail
 python -m analysis.linear_order                 # order of the linearised round
+python -m analysis.degree                       # algebraic degree upper bounds
+cc -O3 -march=native -o analysis/distinguish analysis/distinguish.c   # Windows: clang ... -o analysis/distinguish.exe
+python analysis/run_distinguishers.py cubes     # cube sums, 1 to 4 rounds
+python analysis/run_distinguishers.py rotational
 ```
 
 The paper builds with `pdflatex nsleap.tex`, run twice in `paper/`. To regenerate its figures (needs matplotlib), run `python paper/make_figures.py` and then `python paper/plot_figures.py` from the repository root.
@@ -87,11 +93,12 @@ The paper builds with `pdflatex nsleap.tex`, run twice in `paper/`. To regenerat
 | Probability-one trail (all top-bit and bottom-bit patterns) | none found |
 | Predictable output bit after a single-bit flip | 1 |
 | Single-bit differential bias | 2 |
-| Cube sums | 1 |
+| Cube sums (8- to 24-bit cubes) | 1 |
+| Rotational pairs, biased output bit (permutation only) | 1 |
 | PractRand on the keystream, up to 32 GB | 2 (three rounds and more pass) |
 | Linearization (key recovery) | only with the nonlinear terms removed |
 
-In the CP-SAT model, no two-round differential trail has probability above 2⁻³³ and no two-round linear trail has correlation above 2⁻²². These are bounds for the model, not proofs about the cipher. No differential-linear, rotational, integral or algebraic-degree analysis has been done.
+In the CP-SAT model, no one-round differential trail has probability above 2⁻²¹, so no two-round trail above 2⁻⁴², and no two-round linear trail has correlation above 2⁻²². These are bounds for the model, not proofs about the cipher. No differential-linear, integral or division-property analysis and no rotational-XOR trail search has been done, and no useful upper bound on the algebraic degree is known beyond one round.
 
 ## Not claimed
 
